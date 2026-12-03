@@ -156,4 +156,4 @@ python scripts/update_data.py --rebuild-boundaries
 - Market data: [Redfin Data Center](https://www.redfin.com/news/data-center/)
 - Individual listings: [RentCast](https://www.rentcast.io/)
 - Boundaries: U.S. Census Bureau TIGER/Line (2024 counties and ZCTAs)
-- Base map: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, © [CARTO](https://carto.com/attributions)
+- Base map: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors
