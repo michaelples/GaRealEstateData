@@ -93,6 +93,7 @@
   .chart-wrap { position: relative; height: 210px; }
   .chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 20px 0 8px; }
   .chart-head h4 { margin: 0; }
+  .metric-desc { margin: 0 0 10px; }
   .chart-head select { font: inherit; font-size: 12px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); max-width: 190px; }
   table.bands { width: 100%; border-collapse: collapse; font-size: 13px; }
   table.bands th { text-align: right; font-weight: 600; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .03em; padding: 6px 0; border-bottom: 1px solid var(--line); }
@@ -196,17 +197,30 @@ const PRICE_BANDS = [
 const MAP_METRICS = ["homes_sold", "median_sale_price", "median_ppsf", "median_dom", "sale_to_list"];
 // Every stat, in the order the side panel lists them.
 const STATS = {
-  median_sale_price:   { label: "Median sale price",    short: "Median price", fmt: "money", chg: "pct" },
-  median_list_price:   { label: "Median list price",    fmt: "money", chg: "pct" },
-  median_ppsf:         { label: "Median $/sqft",        short: "$/sqft", fmt: "money", chg: "pct" },
-  homes_sold:          { label: "Homes sold",           short: "Homes sold", fmt: "int", chg: "pct" },
-  median_dom:          { label: "Median days on market", short: "Days on market", fmt: "days", chg: "diff", lowerIsUp: true },
-  sale_to_list:        { label: "Sale-to-list ratio",   short: "Sale-to-list", fmt: "pct", chg: "pts" },
-  pct_sold_above_list: { label: "% sold above list",    fmt: "pct", chg: "pts" },
-  pct_price_drops:     { label: "% of listings with price drops", fmt: "pct", chg: "pts", lowerIsUp: true },
-  inventory:           { label: "Inventory (homes for sale)", fmt: "int", chg: "pct" },
-  months_of_supply:    { label: "Months of supply",     fmt: "dec1", chg: "diff" },
+  median_sale_price:   { label: "Median sale price",    short: "Median price", fmt: "money", chg: "pct",
+    desc: "The middle final sale price of all homes that closed {P}: half sold for more, half for less. Based on actual closed sales, with single-family homes, townhouses and condos combined." },
+  median_list_price:   { label: "Median list price",    fmt: "money", chg: "pct",
+    desc: "The middle asking price of homes newly put on the market {P}. These are asking prices, not sale prices, and they are a different set of homes from the ones that sold." },
+  median_ppsf:         { label: "Median $/sqft",        short: "$/sqft", fmt: "money", chg: "pct",
+    desc: "The middle final sale price per square foot of homes that closed {P}. Handy for comparing areas where typical home sizes differ." },
+  homes_sold:          { label: "Homes sold",           short: "Homes sold", fmt: "int", chg: "pct",
+    desc: "The number of home sales that closed {P}." },
+  median_dom:          { label: "Median days on market", short: "Days on market", fmt: "days", chg: "diff", lowerIsUp: true,
+    desc: "For homes that sold {P}, the middle number of days between being listed and going under contract. Lower means homes are selling faster." },
+  sale_to_list:        { label: "Sale-to-list ratio",   short: "Sale-to-list", fmt: "pct", chg: "pts",
+    desc: "For homes that closed {P}, the average final sale price as a percentage of the last asking price. 100% means sold at asking; below 100% means sold under asking." },
+  pct_sold_above_list: { label: "% sold above list",    fmt: "pct", chg: "pts",
+    desc: "The share of homes that closed {P} for more than their last asking price. A sign of bidding competition among buyers." },
+  pct_price_drops:     { label: "% of listings with price drops", fmt: "pct", chg: "pts", lowerIsUp: true,
+    desc: "The share of homes for sale {P} whose asking price was lowered. Higher means more sellers are cutting prices to attract buyers." },
+  inventory:           { label: "Inventory (homes for sale)", fmt: "int", chg: "pct",
+    desc: "The number of homes actively listed for sale at the end of the period. More inventory means more choice for buyers." },
+  months_of_supply:    { label: "Months of supply",     fmt: "dec1", chg: "diff",
+    desc: "How many months it would take to sell every home currently for sale at the current sales pace (homes for sale ÷ homes sold per month). About 6 months is often considered balanced; less favors sellers, more favors buyers." },
 };
+function metricDesc(field, isZip) {
+  return STATS[field].desc.replace("{P}", isZip ? "during the 3-month window" : "during the month");
+}
 
 // ---------------------------------------------------------------- state
 const state = {
@@ -447,12 +461,17 @@ function renderPanel() {
       <table class="stats"><tbody>${rows}</tbody></table>
       <p class="small">Change column compares with the same period one year earlier.</p>
       <div class="chart-head"><h4>3-year trend</h4><select id="chartMetric" aria-label="Trend metric">${options}</select></div>
+      <p class="small metric-desc" id="metricDesc"><b>What this measures:</b> ${esc(metricDesc(chartMetric, isZip))}</p>
       <div class="chart-wrap"><canvas id="trend"></canvas></div>
       <h4>Price bands</h4>
       ${priceBandsHtml(sel.kind, sel.key)}
       <p class="small" style="margin-top:16px"><button class="linkbtn" id="zoomTo">Zoom to this area</button> · Source: Redfin${state.homes.length ? ", RentCast" : ""}</p>`;
     drawChart(reg, chartMetric, isZip);
-    $("chartMetric").onchange = (e) => { state.chartMetric = e.target.value; drawChart(reg, e.target.value, isZip); };
+    $("chartMetric").onchange = (e) => {
+      state.chartMetric = e.target.value;
+      $("metricDesc").innerHTML = `<b>What this measures:</b> ${esc(metricDesc(e.target.value, isZip))}`;
+      drawChart(reg, e.target.value, isZip);
+    };
     $("zoomTo").onclick = () => { const l = layersByKey[sel.kind][sel.key]; if (l) map.fitBounds(l.getBounds(), { padding: [30, 30] }); };
   }
   panel.querySelector(".close").onclick = () => { state.selected = null; restyle(); renderPanel(); };
