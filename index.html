@@ -67,6 +67,23 @@
   #filters .pair { display: flex; gap: 6px; align-items: center; }
   #filters input, #filters select { width: 100%; font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); min-width: 0; }
   #filters .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+  #ziplist { position: absolute; top: 12px; left: 56px; z-index: 1000; width: 320px; max-height: calc(100% - 24px); padding: 14px; display: none; font-size: 13px; flex-direction: column; }
+  #ziplist.open { display: flex; }
+  #ziplist .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  #ziplist h3 { margin: 0; font-size: 14px; }
+  #ziplist .x { border: 0; background: var(--soft); width: 28px; height: 28px; border-radius: 50%; font-size: 16px; cursor: pointer; color: var(--muted); }
+  #zipSearch { width: 100%; font: inherit; font-size: 13px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; margin-bottom: 8px; }
+  #zipGroups { overflow-y: auto; min-height: 0; }
+  #zipGroups details { border-top: 1px solid var(--line); padding: 6px 0; }
+  #zipGroups summary { cursor: pointer; font-weight: 600; padding: 4px 0; list-style-position: inside; }
+  #zipGroups summary .n { color: var(--muted); font-weight: 400; }
+  .zipchips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 4px; }
+  .zipchip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--bg); border-radius: 999px; padding: 4px 9px; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .zipchip:hover { background: var(--soft); border-color: #b9c2cd; }
+  .zipchip.low { border-style: dashed; border-color: #8a8f96; }
+  .zipchip.active { border-color: #111; box-shadow: 0 0 0 1px #111; font-weight: 600; }
+  .zipchip .dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(0,0,0,.25); flex: none; }
+  #ziplist .small { margin-top: 6px; }
   #filters .empty { background: #fff7e6; color: var(--warn); border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-top: 10px; line-height: 1.4; }
 
   /* ---------- Side panel ---------- */
@@ -137,6 +154,7 @@
     #hover { display: none !important; }
     #zoomhint { top: auto; bottom: 44px; left: auto; right: 8px; transform: none; font-size: 11px; white-space: normal; max-width: 150px; }
     #filters { left: 8px; right: 8px; width: auto; top: 8px; }
+    #ziplist { left: 8px; right: 8px; width: auto; top: 8px; max-height: calc(100% - 16px); }
   }
 </style>
 </head>
@@ -149,6 +167,7 @@
     </div>
     <div class="metrics" id="metricButtons" role="group" aria-label="Map metric"></div>
     <select class="metric-select" id="metricSelect" aria-label="Map metric"></select>
+    <button class="btn" id="zipListBtn" aria-expanded="false">ZIP codes</button>
     <button class="btn" id="filterBtn" aria-expanded="false">Filter homes<span class="badge-count" id="homeCount">0</span></button>
   </header>
   <main>
@@ -156,6 +175,13 @@
     <div id="zoomhint" class="card"></div>
     <div id="legend" class="card"></div>
     <div id="hover" class="card"></div>
+
+    <div id="ziplist" class="card" role="dialog" aria-label="ZIP codes by county">
+      <div class="head"><h3>ZIP codes by county</h3><button class="x" id="zipListClose" aria-label="Close">×</button></div>
+      <input id="zipSearch" type="search" inputmode="numeric" placeholder="Find a ZIP code…" aria-label="Find a ZIP code">
+      <div id="zipGroups"></div>
+      <div class="small">Click a ZIP to zoom to it. Dot = its color on the map for the selected metric; dashed = low confidence.</div>
+    </div>
 
     <div id="filters" class="card" role="dialog" aria-label="Home filters">
       <h3>Filter home pins</h3>
@@ -474,7 +500,7 @@ function renderPanel() {
     };
     $("zoomTo").onclick = () => { const l = layersByKey[sel.kind][sel.key]; if (l) map.fitBounds(l.getBounds(), { padding: [30, 30] }); };
   }
-  panel.querySelector(".close").onclick = () => { state.selected = null; restyle(); renderPanel(); };
+  panel.querySelector(".close").onclick = () => { state.selected = null; restyle(); renderPanel(); renderZipList(); };
   panel.classList.add("open");
 }
 
@@ -507,6 +533,7 @@ function select(kind, key) {
   state.chartMetric = null;
   restyle();
   renderPanel();
+  if ($("ziplist").classList.contains("open")) renderZipList();
 }
 
 // ---------------------------------------------------------------- homes
@@ -560,12 +587,52 @@ function refreshHomes() {
   updateLayersForZoom();
 }
 
+// ---------------------------------------------------------------- ZIP list
+const openGroups = new Set(["Gwinnett"]);
+function renderZipList() {
+  if (!state.zips) return;
+  const q = ($("zipSearch").value || "").trim();
+  const byCounty = {};
+  for (const f of state.zips.features) (byCounty[f.properties.county] ||= []).push(f.properties.zip);
+  const order = Object.keys(byCounty).sort((a, b) => (a !== "Gwinnett") - (b !== "Gwinnett") || a.localeCompare(b));
+  const active = state.selected?.kind === "zip" ? state.selected.key : null;
+  let html = "";
+  for (const c of order) {
+    const zips = byCounty[c].sort().filter((z) => z.includes(q));
+    if (!zips.length) continue;
+    const chips = zips.map((z) => {
+      const color = colorFor(latest(state.zipStats[z], state.metric), breaks.zip);
+      return `<button class="zipchip${isLowConfidence(z) ? " low" : ""}${z === active ? " active" : ""}" data-zip="${z}"><span class="dot" style="background:${color}"></span>${z}</button>`;
+    }).join("");
+    const open = q || openGroups.has(c) ? " open" : "";
+    html += `<details data-county="${esc(c)}"${open}><summary>${esc(c)} County <span class="n">(${zips.length})</span></summary><div class="zipchips">${chips}</div></details>`;
+  }
+  $("zipGroups").innerHTML = html || `<p class="small">No ZIP codes match “${esc(q)}”.</p>`;
+}
+function zoomToZip(z) {
+  const layer = layersByKey.zip[z]; if (!layer) return;
+  const phone = window.innerWidth <= 760;
+  if (phone) toggleZipList(false);
+  const opts = phone
+    ? { paddingTopLeft: [20, 20], paddingBottomRight: [20, Math.round(map.getSize().y * 0.62) + 20], maxZoom: 14 }
+    : { paddingTopLeft: [($("ziplist").classList.contains("open") ? 380 : 30), 30], paddingBottomRight: [430, 30], maxZoom: 14 };
+  map.once("moveend", () => { if (map.getZoom() < ZIP_ZOOM) map.setZoom(ZIP_ZOOM); });
+  map.fitBounds(layer.getBounds(), opts);
+  select("zip", z);
+  renderZipList();
+}
+function toggleZipList(open) {
+  $("ziplist").classList.toggle("open", open);
+  $("zipListBtn").setAttribute("aria-expanded", String(open));
+  if (open) { $("filters").classList.remove("open"); $("filterBtn").setAttribute("aria-expanded", "false"); renderZipList(); }
+}
+
 // ---------------------------------------------------------------- metric switcher
 function setMetric(m) {
   state.metric = m;
   document.querySelectorAll("#metricButtons button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.m === m)));
   $("metricSelect").value = m;
-  computeBreaks(); restyle(); renderLegend();
+  computeBreaks(); restyle(); renderLegend(); renderZipList();
   if (state.selected) { state.chartMetric = null; renderPanel(); }
 }
 function buildMetricControls() {
@@ -609,6 +676,19 @@ async function init() {
   $("fReset").onclick = () => { ["fPriceMin", "fPriceMax", "fDateMin", "fDateMax", "fBeds", "fSqftMin", "fSqftMax"].forEach((id) => ($(id).value = "")); refreshHomes(); };
   let t; ["fPriceMin", "fPriceMax", "fDateMin", "fDateMax", "fBeds", "fSqftMin", "fSqftMax"].forEach((id) => $(id).addEventListener("input", () => { clearTimeout(t); t = setTimeout(refreshHomes, 250); }));
   L.DomEvent.disableClickPropagation($("filters"));
+
+  // ZIP list
+  $("zipListBtn").onclick = () => toggleZipList(!$("ziplist").classList.contains("open"));
+  $("zipListClose").onclick = () => toggleZipList(false);
+  $("zipSearch").addEventListener("input", renderZipList);
+  $("zipGroups").addEventListener("click", (e) => { const b = e.target.closest(".zipchip"); if (b) zoomToZip(b.dataset.zip); });
+  $("zipGroups").addEventListener("toggle", (e) => {
+    const c = e.target.dataset?.county; if (!c || $("zipSearch").value) return;
+    e.target.open ? openGroups.add(c) : openGroups.delete(c);
+  }, true);
+  $("filterBtn").addEventListener("click", () => toggleZipList(false));
+  L.DomEvent.disableClickPropagation($("ziplist"));
+  L.DomEvent.disableScrollPropagation($("ziplist"));
   L.DomEvent.disableScrollPropagation($("panel"));
 }
 init();

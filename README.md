@@ -27,6 +27,8 @@ morning**. You never have to download data by hand.
     for under $300K, $300–400K, $400–500K, $500–750K and $750K+
 - **Click a home pin** for its address, *last list price*, square feet,
   $/sqft, beds/baths, days on market, and listed/removed dates.
+- **ZIP codes** (button at top right): every ZIP listed by county, with a
+  search box. Click a ZIP to zoom to it and open its stats.
 - **Filter homes** (button at top right): price range, date range, bedrooms,
   square feet. The filters also apply to the price bands table.
 - ZIPs with **fewer than 10 sales** have a dashed outline and are flagged
