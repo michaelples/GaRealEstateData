@@ -1,0 +1,87 @@
+# Weekly data update + website publish.
+#
+# - Every Monday morning (and whenever you click "Run workflow"), this
+#   downloads fresh data, saves it to the data/ folder if anything changed,
+#   and republishes the map on GitHub Pages.
+# - When you edit files on the main branch (for example index.html), it just
+#   republishes the site without downloading new data.
+
+name: Update data and publish map
+
+on:
+  schedule:
+    # Mondays at 11:17 UTC = 6:17 AM Eastern in winter, 7:17 AM in summer.
+    - cron: "17 11 * * 1"
+  workflow_dispatch: {}      # adds the "Run workflow" button
+  push:
+    branches: [main]
+
+permissions:
+  contents: write   # lets the job save (commit + push) the new data
+  pages: write      # lets the job publish to GitHub Pages
+  id-token: write   # required by GitHub Pages publishing
+
+concurrency:
+  group: update-and-publish
+  cancel-in-progress: false
+
+jobs:
+  update-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        if: github.event_name != 'push'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python packages
+        if: github.event_name != 'push'
+        run: pip install requests
+
+      - name: Download and process data
+        if: github.event_name != 'push'
+        env:
+          # Comes from Settings > Secrets and variables > Actions. If it's not
+          # set, the script skips RentCast and uses Redfin data only.
+          RENTCAST_API_KEY: ${{ secrets.RENTCAST_API_KEY }}
+          # RentCast budget. Change these numbers to match your plan.
+          MAX_REQUESTS_PER_RUN: "40"
+          MAX_REQUESTS_PER_MONTH: "45"
+        run: python scripts/update_data.py
+
+      - name: Save data if anything changed
+        if: github.event_name != 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then
+            echo "No data changes this week - nothing to commit."
+          else
+            git commit -m "Weekly data update $(date -u +%Y-%m-%d)"
+            git push
+          fi
+
+      - name: Prepare website files
+        run: |
+          mkdir -p _site
+          cp index.html _site/
+          cp -r data _site/data
+          rm -f _site/data/rentcast_state.json
+
+      - name: Upload website
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Publish to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4

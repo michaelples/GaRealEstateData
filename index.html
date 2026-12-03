@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>North Metro Atlanta Housing Map</title>
+<meta name="description" content="Interactive housing market map of north metro Atlanta, centered on Gwinnett County. Updated weekly from Redfin and RentCast.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.js"></script>
+<style>
+  :root {
+    --ink: #1c2430; --muted: #5d6878; --line: #e3e7ed; --bg: #ffffff; --soft: #f5f7fa;
+    --accent: #1f6f9f; --accent-soft: #e6f1f7; --up: #1a7f4b; --down: #b42318; --warn: #a15c00;
+    --radius: 12px; --shadow: 0 4px 18px rgba(20, 30, 45, .14);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; color: var(--ink); background: var(--soft); }
+  #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
+
+  /* ---------- Top bar ---------- */
+  header {
+    z-index: 1001; background: var(--bg); border-bottom: 1px solid var(--line);
+    padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+  }
+  .brand { display: flex; flex-direction: column; min-width: 0; margin-right: auto; }
+  .brand h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
+  .brand .sub { font-size: 12px; color: var(--muted); }
+  .metrics { display: flex; gap: 4px; background: var(--soft); padding: 3px; border-radius: 10px; flex-wrap: wrap; }
+  .metrics button {
+    border: 0; background: transparent; padding: 7px 11px; border-radius: 8px; font: inherit;
+    font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap;
+  }
+  .metrics button[aria-pressed="true"] { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .metric-select { display: none; font: inherit; font-size: 14px; padding: 7px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+  .btn {
+    border: 1px solid var(--line); background: var(--bg); padding: 7px 12px; border-radius: 8px;
+    font: inherit; font-size: 13px; cursor: pointer; color: var(--ink); white-space: nowrap;
+  }
+  .btn:hover { background: var(--soft); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .badge-count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; text-align: center; }
+
+  main { position: relative; flex: 1; min-height: 0; }
+  #map { position: absolute; inset: 0; background: #eef1f4; }
+
+  /* ---------- Floating cards ---------- */
+  .card { background: var(--bg); border-radius: var(--radius); box-shadow: var(--shadow); }
+  #legend { position: absolute; left: 12px; bottom: 26px; z-index: 900; padding: 10px 12px; font-size: 12px; min-width: 170px; max-width: 240px; }
+  #legend h3 { margin: 0 0 6px; font-size: 12px; font-weight: 650; }
+  #legend .row { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+  #legend .sw { width: 18px; height: 12px; border-radius: 3px; flex: none; border: 1px solid rgba(0,0,0,.08); }
+  #legend .note { color: var(--muted); margin-top: 6px; line-height: 1.35; }
+  #legend .sw.dashed { background: transparent; border: 1.5px dashed #444; }
+  #hover { position: absolute; right: 12px; bottom: 26px; z-index: 900; padding: 8px 12px; font-size: 13px; display: none; pointer-events: none; }
+  #hover b { display: block; }
+  #zoomhint { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 900; padding: 6px 12px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+  /* ---------- Filters ---------- */
+  #filters { position: absolute; top: 12px; left: 56px; z-index: 1000; width: 300px; padding: 14px; display: none; font-size: 13px; }
+  #filters.open { display: block; }
+  #filters h3 { margin: 0 0 10px; font-size: 14px; }
+  #filters label { display: block; color: var(--muted); font-size: 12px; margin: 10px 0 4px; }
+  #filters .pair { display: flex; gap: 6px; align-items: center; }
+  #filters input, #filters select { width: 100%; font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); min-width: 0; }
+  #filters .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+  #filters .empty { background: #fff7e6; color: var(--warn); border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-top: 10px; line-height: 1.4; }
+
+  /* ---------- Side panel ---------- */
+  #panel {
+    position: absolute; top: 0; right: 0; bottom: 0; width: 400px; max-width: 100%; z-index: 1000;
+    background: var(--bg); box-shadow: -4px 0 18px rgba(20,30,45,.12); overflow-y: auto;
+    transform: translateX(105%); transition: transform .22s ease; padding: 16px 18px 28px;
+  }
+  #panel.open { transform: none; }
+  #panel .close { position: sticky; top: 0; float: right; border: 0; background: var(--soft); width: 32px; height: 32px; border-radius: 50%; font-size: 18px; cursor: pointer; color: var(--muted); }
+  #panel h2 { margin: 2px 0 2px; font-size: 21px; letter-spacing: -.01em; }
+  #panel .kicker { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  #panel .period { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  #panel h4 { font-size: 13px; margin: 20px 0 8px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .warn { background: #fff7e6; color: var(--warn); padding: 8px 10px; border-radius: 8px; font-size: 13px; margin: 8px 0; }
+  table.stats { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.stats td { padding: 7px 0; border-bottom: 1px solid var(--line); }
+  table.stats td.v { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  table.stats td.c { text-align: right; width: 92px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  table.stats tr.sel td { background: var(--accent-soft); }
+  table.stats tr.sel td:first-child { padding-left: 6px; border-radius: 6px 0 0 6px; }
+  table.stats tr.sel td:last-child { padding-right: 6px; border-radius: 0 6px 6px 0; }
+  .chg.up { color: var(--up); } .chg.down { color: var(--down); } .chg.flat { color: var(--muted); }
+  .chart-wrap { position: relative; height: 210px; }
+  .chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 20px 0 8px; }
+  .chart-head h4 { margin: 0; }
+  .chart-head select { font: inherit; font-size: 12px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); max-width: 190px; }
+  table.bands { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.bands th { text-align: right; font-weight: 600; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .03em; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  table.bands th:first-child, table.bands td:first-child { text-align: left; }
+  table.bands td { text-align: right; padding: 7px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .small { font-size: 12px; color: var(--muted); line-height: 1.45; }
+  .linkbtn { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; font: inherit; font-size: 13px; }
+
+  /* ---------- Map labels & markers ---------- */
+  .leaflet-tooltip.region-label {
+    background: transparent; border: 0; box-shadow: none; padding: 0; font-weight: 650;
+    color: #1c2430; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff; font-size: 13px;
+  }
+  .leaflet-tooltip.region-label::before { display: none; }
+  .leaflet-tooltip.zip-label { font-size: 11px; font-weight: 600; }
+  #map:not(.show-county-labels) .county-label { display: none; }
+  #map:not(.show-zip-labels) .zip-label { display: none; }
+  .home-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+  .cluster { display: flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; font-weight: 700; font-size: 12px; background: rgba(31,111,159,.88); border: 3px solid rgba(255,255,255,.85); box-shadow: 0 1px 5px rgba(0,0,0,.3); }
+  .leaflet-popup-content { margin: 12px 14px; font-size: 13px; line-height: 1.45; min-width: 210px; }
+  .popup h5 { margin: 0 0 2px; font-size: 14px; }
+  .popup .price { font-size: 18px; font-weight: 700; margin: 6px 0 0; }
+  .popup .plabel { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .popup table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  .popup td { padding: 3px 0; border-top: 1px solid var(--line); }
+  .popup td:last-child { text-align: right; font-weight: 600; }
+  .leaflet-control-attribution { font-size: 10.5px; }
+
+  /* ---------- Phones ---------- */
+  @media (max-width: 760px) {
+    header { padding: 8px 10px; gap: 8px; }
+    .brand h1 { font-size: 15px; }
+    .metrics { display: none; }
+    .metric-select { display: block; flex: 1; }
+    #panel { top: auto; height: 62%; width: 100%; border-radius: 16px 16px 0 0; transform: translateY(105%); box-shadow: 0 -4px 18px rgba(20,30,45,.16); }
+    #panel.open { transform: none; }
+    #legend { bottom: 44px; left: 8px; min-width: 0; max-width: 170px; padding: 8px 10px; font-size: 11px; }
+    #legend .note { display: none; }
+    #hover { display: none !important; }
+    #zoomhint { top: auto; bottom: 44px; left: auto; right: 8px; transform: none; font-size: 11px; white-space: normal; max-width: 150px; }
+    #filters { left: 8px; right: 8px; width: auto; top: 8px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">
+      <h1>North Metro Atlanta Housing Map</h1>
+      <span class="sub" id="updated">Loading data…</span>
+    </div>
+    <div class="metrics" id="metricButtons" role="group" aria-label="Map metric"></div>
+    <select class="metric-select" id="metricSelect" aria-label="Map metric"></select>
+    <button class="btn" id="filterBtn" aria-expanded="false">Filter homes<span class="badge-count" id="homeCount">0</span></button>
+  </header>
+  <main>
+    <div id="map"></div>
+    <div id="zoomhint" class="card"></div>
+    <div id="legend" class="card"></div>
+    <div id="hover" class="card"></div>
+
+    <div id="filters" class="card" role="dialog" aria-label="Home filters">
+      <h3>Filter home pins</h3>
+      <label>Last list price ($)</label>
+      <div class="pair"><input id="fPriceMin" type="number" inputmode="numeric" placeholder="Min" step="10000"><span>–</span><input id="fPriceMax" type="number" inputmode="numeric" placeholder="Max" step="10000"></div>
+      <label>Date off market (removed)</label>
+      <div class="pair"><input id="fDateMin" type="date"><span>–</span><input id="fDateMax" type="date"></div>
+      <label>Bedrooms</label>
+      <select id="fBeds"><option value="">Any</option><option value="1">1+</option><option value="2">2+</option><option value="3">3+</option><option value="4">4+</option><option value="5">5+</option></select>
+      <label>Square feet</label>
+      <div class="pair"><input id="fSqftMin" type="number" inputmode="numeric" placeholder="Min" step="100"><span>–</span><input id="fSqftMax" type="number" inputmode="numeric" placeholder="Max" step="100"></div>
+      <div class="foot"><span class="small" id="filterResult"></span><span><button class="btn" id="fReset">Reset</button> <button class="btn primary" id="fDone">Done</button></span></div>
+      <div class="empty" id="noHomes" hidden>No individual home data yet. Home pins appear once a RentCast API key is added (see the README). The county and ZIP views work without it.</div>
+    </div>
+
+    <aside id="panel" aria-live="polite"></aside>
+  </main>
+</div>
+
+<script>
+"use strict";
+
+// ---------------------------------------------------------------- settings
+const GWINNETT_CENTER = [33.96, -84.02];
+const ZIP_ZOOM = 11;      // ZIP shapes from this zoom level
+const HOME_ZOOM = 13;     // home pins from this zoom level
+const LOW_CONFIDENCE_SALES = 10;
+const COLORS = ["#dcedf3", "#a6d0e0", "#67acc9", "#2e7fae", "#17507f"];
+const NO_DATA = "#d5d9df";
+const PRICE_BANDS = [
+  { label: "Under $300K", min: 0, max: 300000 },
+  { label: "$300–400K", min: 300000, max: 400000 },
+  { label: "$400–500K", min: 400000, max: 500000 },
+  { label: "$500–750K", min: 500000, max: 750000 },
+  { label: "$750K+", min: 750000, max: Infinity },
+];
+
+// Metrics you can color the map by.
+const MAP_METRICS = ["homes_sold", "median_sale_price", "median_ppsf", "median_dom", "sale_to_list"];
+// Every stat, in the order the side panel lists them.
+const STATS = {
+  median_sale_price:   { label: "Median sale price",    short: "Median price", fmt: "money", chg: "pct" },
+  median_list_price:   { label: "Median list price",    fmt: "money", chg: "pct" },
+  median_ppsf:         { label: "Median $/sqft",        short: "$/sqft", fmt: "money", chg: "pct" },
+  homes_sold:          { label: "Homes sold",           short: "Homes sold", fmt: "int", chg: "pct" },
+  median_dom:          { label: "Median days on market", short: "Days on market", fmt: "days", chg: "diff", lowerIsUp: true },
+  sale_to_list:        { label: "Sale-to-list ratio",   short: "Sale-to-list", fmt: "pct", chg: "pts" },
+  pct_sold_above_list: { label: "% sold above list",    fmt: "pct", chg: "pts" },
+  pct_price_drops:     { label: "% of listings with price drops", fmt: "pct", chg: "pts", lowerIsUp: true },
+  inventory:           { label: "Inventory (homes for sale)", fmt: "int", chg: "pct" },
+  months_of_supply:    { label: "Months of supply",     fmt: "dec1", chg: "diff" },
+};
+
+// ---------------------------------------------------------------- state
+const state = {
+  metric: "median_sale_price",
+  meta: {}, counties: null, zips: null, countyStats: {}, zipStats: {}, homes: [],
+  selected: null,   // { kind: 'county'|'zip', key }
+  chartMetric: null,
+};
+let map, countyLayer, countyOutline, zipLayer, clusterLayer, chart;
+const countyLabels = [], layersByKey = { county: {}, zip: {} };
+
+// ---------------------------------------------------------------- helpers
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function monthLabel(p) { const [y, m] = p.split("-").map(Number); return `${MONTHS[m - 1]} ${y}`; }
+function rollingLabel(p) {
+  const [y, m] = p.split("-").map(Number);
+  const s = new Date(y, m - 3, 1);
+  return `${MONTHS[s.getMonth()]}${s.getFullYear() !== y ? " " + s.getFullYear() : ""}–${MONTHS[m - 1]} ${y}`;
+}
+function shiftPeriod(p, months) { const [y, m] = p.split("-").map(Number); const d = new Date(y, m - 1 + months, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; }
+function fmt(v, kind, compact) {
+  if (v == null || Number.isNaN(v)) return "—";
+  switch (kind) {
+    case "money":
+      if (compact && v >= 1e6) return "$" + (v / 1e6).toFixed(2).replace(/\.?0+$/, "") + "M";
+      if (compact && v >= 1e4) return "$" + Math.round(v / 1e3) + "K";
+      return "$" + Math.round(v).toLocaleString();
+    case "int": return Math.round(v).toLocaleString();
+    case "days": return Math.round(v) + (compact ? "d" : " days");
+    case "pct": return (+v).toFixed(1) + "%";
+    case "dec1": return (+v).toFixed(1);
+    default: return String(v);
+  }
+}
+function fmtDate(s) { if (!s) return "—"; const [y, m, d] = s.split("-").map(Number); return `${MONTHS[m - 1]} ${d}, ${y}`; }
+async function getJSON(path, fallback) {
+  try { const r = await fetch(path, { cache: "no-cache" }); if (!r.ok) throw new Error(r.status); return await r.json(); }
+  catch (e) { console.warn("Could not load", path, e); return fallback; }
+}
+
+// Region data access. Each region is { periods: [...], field: [...] }.
+function latestIndex(reg) {
+  for (let i = reg.periods.length - 1; i >= 0; i--) if (reg.homes_sold[i] != null || reg.median_sale_price[i] != null) return i;
+  return -1;
+}
+function valueAt(reg, field, i) { return i >= 0 && reg[field] ? reg[field][i] : null; }
+function latest(reg, field) { return reg ? valueAt(reg, field, latestIndex(reg)) : null; }
+function yearAgo(reg, field) {
+  const i = latestIndex(reg); if (i < 0) return null;
+  const j = reg.periods.indexOf(shiftPeriod(reg.periods[i], -12));
+  return j < 0 ? null : valueAt(reg, field, j);
+}
+function regionData(kind, key) { return (kind === "county" ? state.countyStats : state.zipStats)[key]; }
+function isLowConfidence(key) { const v = latest(state.zipStats[key], "homes_sold"); return v == null || v < LOW_CONFIDENCE_SALES; }
+
+// ---------------------------------------------------------------- colors
+function quantileBreaks(values) {
+  const v = values.filter((x) => x != null).sort((a, b) => a - b);
+  if (!v.length) return [];
+  const br = [];
+  for (let k = 1; k < COLORS.length; k++) {
+    const q = v[Math.min(v.length - 1, Math.floor((k / COLORS.length) * v.length))];
+    if (!br.length || q > br[br.length - 1]) br.push(q);
+  }
+  return br.length && br[0] === v[0] ? br.slice(1) : br;
+}
+function colorFor(v, breaks) {
+  if (v == null) return NO_DATA;
+  let i = 0; while (i < breaks.length && v >= breaks[i]) i++;
+  // spread fewer classes across the full ramp
+  const idx = breaks.length + 1 >= COLORS.length ? i : Math.round((i / Math.max(1, breaks.length)) * (COLORS.length - 1));
+  return COLORS[idx];
+}
+let breaks = { county: [], zip: [] };
+function computeBreaks() {
+  breaks.county = quantileBreaks(Object.values(state.countyStats).map((r) => latest(r, state.metric)));
+  breaks.zip = quantileBreaks(Object.values(state.zipStats).map((r) => latest(r, state.metric)));
+}
+
+// ---------------------------------------------------------------- map layers
+function countyStyle(f) {
+  const sel = state.selected?.kind === "county" && state.selected.key === f.properties.name;
+  return { color: sel ? "#0d2f4a" : "#ffffff", weight: sel ? 3 : 1.5, fillColor: colorFor(latest(state.countyStats[f.properties.name], state.metric), breaks.county), fillOpacity: .82 };
+}
+function zipStyle(f) {
+  const z = f.properties.zip, sel = state.selected?.kind === "zip" && state.selected.key === z, low = isLowConfidence(z);
+  return {
+    color: sel ? "#0d2f4a" : (low ? "#555" : "#ffffff"), weight: sel ? 3 : (low ? 1.2 : 1),
+    dashArray: low && !sel ? "4 3" : null,
+    fillColor: colorFor(latest(state.zipStats[z], state.metric), breaks.zip), fillOpacity: low ? .5 : .78,
+  };
+}
+function bindRegionEvents(layer, kind, key) {
+  layer.on({
+    mouseover: (e) => { e.target.setStyle({ weight: 3, color: "#0d2f4a" }); showHover(kind, key); },
+    mouseout: () => { restyle(); $("hover").style.display = "none"; },
+    click: (e) => { L.DomEvent.stopPropagation(e); select(kind, key); },
+  });
+}
+function buildLayers() {
+  countyLayer = L.geoJSON(state.counties, {
+    style: countyStyle,
+    onEachFeature: (f, layer) => {
+      const name = f.properties.name; layersByKey.county[name] = layer;
+      bindRegionEvents(layer, "county", name);
+      layer.bindTooltip(esc(name), { permanent: true, direction: "center", className: "region-label county-label", interactive: false });
+    },
+  });
+  countyOutline = L.geoJSON(state.counties, { interactive: false, style: { color: "#0d2f4a", weight: 2, opacity: .55, fill: false } });
+  zipLayer = L.geoJSON(state.zips, {
+    style: zipStyle,
+    onEachFeature: (f, layer) => {
+      const z = f.properties.zip; layersByKey.zip[z] = layer;
+      bindRegionEvents(layer, "zip", z);
+      layer.bindTooltip(z, { permanent: true, direction: "center", className: "region-label zip-label", interactive: false });
+    },
+  });
+  clusterLayer = L.markerClusterGroup({
+    showCoverageOnHover: false, maxClusterRadius: 50, spiderfyOnMaxZoom: true, chunkedLoading: true,
+    iconCreateFunction: (c) => {
+      const n = c.getChildCount(), s = n < 10 ? 32 : n < 100 ? 38 : n < 1000 ? 46 : 54;
+      return L.divIcon({ html: `<div class="cluster" style="width:${s}px;height:${s}px">${n}</div>`, className: "", iconSize: [s, s] });
+    },
+  });
+}
+function restyle() { countyLayer.setStyle(countyStyle); zipLayer.setStyle(zipStyle); }
+
+function updateLayersForZoom() {
+  const z = map.getZoom(), el = map.getContainer();
+  const showZips = z >= ZIP_ZOOM, showHomes = z >= HOME_ZOOM;
+  if (showZips) { map.removeLayer(countyLayer); zipLayer.addTo(map); countyOutline.addTo(map); }
+  else { map.removeLayer(zipLayer); map.removeLayer(countyOutline); countyLayer.addTo(map); }
+  if (showHomes) clusterLayer.addTo(map); else map.removeLayer(clusterLayer);
+  el.classList.toggle("show-county-labels", !showZips);
+  el.classList.toggle("show-zip-labels", z >= 12);
+  const hint = $("zoomhint");
+  if (!showZips) hint.textContent = "Zoom in to see ZIP codes";
+  else if (!showHomes) hint.textContent = "Zoom in more to see individual homes";
+  else hint.textContent = state.homes.length ? `${filteredHomes().length.toLocaleString()} homes match your filters` : "No home-level data yet (needs RentCast)";
+  renderLegend();
+}
+
+// ---------------------------------------------------------------- legend & hover
+function renderLegend() {
+  const level = map.getZoom() >= ZIP_ZOOM ? "zip" : "county", m = STATS[state.metric], b = breaks[level];
+  const unit = m.fmt;
+  let title = m.label + (level === "zip" ? " · ZIP" : " · County");
+  if (level === "zip" && state.metric === "homes_sold") title = "Homes sold (3 mo.) · ZIP";
+  let rows = "";
+  const n = b.length + 1;
+  for (let i = 0; i < n; i++) {
+    const lo = i === 0 ? null : b[i - 1], hi = i < b.length ? b[i] : null;
+    const color = colorFor(lo == null ? -Infinity : lo, b);
+    const text = lo == null ? `under ${fmt(hi, unit, true)}` : hi == null ? `${fmt(lo, unit, true)} +` : `${fmt(lo, unit, true)} – ${fmt(hi, unit, true)}`;
+    rows += `<div class="row"><span class="sw" style="background:${color}"></span>${b.length ? text : "—"}</div>`;
+  }
+  rows += `<div class="row"><span class="sw" style="background:${NO_DATA}"></span>No data</div>`;
+  if (level === "zip") rows += `<div class="row"><span class="sw dashed"></span>Low confidence (&lt;${LOW_CONFIDENCE_SALES} sales)</div>`;
+  const note = level === "zip"
+    ? `ZIP figures are rolling 3-month windows (${state.zipPeriod ? rollingLabel(state.zipPeriod) : ""}).`
+    : `County figures are monthly (${state.countyPeriod ? monthLabel(state.countyPeriod) : ""}).`;
+  $("legend").innerHTML = `<h3>${esc(title)}</h3>${rows}<div class="note">${note} Click any area for details.</div>`;
+}
+function showHover(kind, key) {
+  if (window.matchMedia("(hover: none)").matches) return;
+  const reg = regionData(kind, key), m = STATS[state.metric];
+  const name = kind === "county" ? `${key} County` : `ZIP ${key}`;
+  const low = kind === "zip" && isLowConfidence(key) ? `<div class="small" style="color:var(--warn)">Low confidence: few sales</div>` : "";
+  $("hover").innerHTML = `<b>${esc(name)}</b>${m.label}: ${fmt(latest(reg, state.metric), m.fmt)}${low}`;
+  $("hover").style.display = "block";
+}
+
+// ---------------------------------------------------------------- side panel
+function changeHtml(field, now, before) {
+  const m = STATS[field];
+  if (now == null || before == null) return `<span class="chg flat">—</span>`;
+  let d, txt;
+  if (m.chg === "pct") { if (!before) return `<span class="chg flat">—</span>`; d = (now - before) / before * 100; txt = `${d >= 0 ? "+" : ""}${d.toFixed(1)}%`; }
+  else if (m.chg === "pts") { d = now - before; txt = `${d >= 0 ? "+" : ""}${d.toFixed(1)} pts`; }
+  else { d = now - before; txt = `${d >= 0 ? "+" : ""}${m.fmt === "days" ? Math.round(d) + " d" : d.toFixed(1)}`; }
+  const arrow = Math.abs(d) < 0.05 ? "" : d > 0 ? "▲ " : "▼ ";
+  // Green = "good for sellers / rising market", red = falling; neutral wording, just direction.
+  let cls = Math.abs(d) < 0.05 ? "flat" : (d > 0) !== !!m.lowerIsUp ? "up" : "down";
+  return `<span class="chg ${cls}" title="Change vs. same period last year">${arrow}${txt}</span>`;
+}
+
+function homesInRegion(kind, key) {
+  return filteredHomes().filter((h) => (kind === "county" ? h.county === key : h.zip === key));
+}
+
+function priceBandsHtml(kind, key) {
+  const homes = homesInRegion(kind, key);
+  if (!state.homes.length) return `<p class="small">Price bands are built from individual home records, which come from RentCast. They will fill in automatically once the RentCast API key is added and the weekly update has run.</p>`;
+  if (!homes.length) return `<p class="small">No RentCast homes in this area match your current filters yet. The home history grows a little every week.</p>`;
+  let rows = "";
+  for (const b of PRICE_BANDS) {
+    const hs = homes.filter((h) => h.price != null && h.price >= b.min && h.price < b.max);
+    const doms = hs.map((h) => h.dom).filter((x) => x != null);
+    const known = hs.filter((h) => h.price_drop != null);
+    const avgDom = doms.length ? Math.round(doms.reduce((a, c) => a + c, 0) / doms.length) : null;
+    const pctDrop = known.length ? (known.filter((h) => h.price_drop).length / known.length) * 100 : null;
+    rows += `<tr><td>${b.label}</td><td>${hs.length}</td><td>${avgDom == null ? "—" : avgDom + " d"}</td><td>${pctDrop == null ? "—" : pctDrop.toFixed(0) + "%"}</td></tr>`;
+  }
+  return `<table class="bands"><thead><tr><th>Last list price</th><th>Homes</th><th>Avg days on mkt</th><th>% price drop</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="small">Based on ${homes.length.toLocaleString()} sold/off-market homes from RentCast that match your home filters. Price-drop % counts only homes where RentCast's history shows the price.</p>`;
+}
+
+function renderPanel() {
+  const sel = state.selected, panel = $("panel");
+  if (!sel) { panel.classList.remove("open"); return; }
+  const reg = regionData(sel.kind, sel.key);
+  const isZip = sel.kind === "zip";
+  const title = isZip ? `ZIP ${sel.key}` : `${sel.key} County`;
+  const zipCounty = isZip ? (reg?.county || state.zips.features.find((f) => f.properties.zip === sel.key)?.properties.county) : null;
+  const kicker = isZip ? `${zipCounty} County` : "Georgia";
+  if (!reg || latestIndex(reg) < 0) {
+    panel.innerHTML = `<button class="close" aria-label="Close">×</button><div class="kicker">${esc(kicker)}</div><h2>${esc(title)}</h2><p class="small">Redfin has no recent data for this area.</p><h4>Price bands</h4>${priceBandsHtml(sel.kind, sel.key)}`;
+  } else {
+    const i = latestIndex(reg), p = reg.periods[i];
+    const period = isZip ? `${rollingLabel(p)} · rolling 3-month window` : `${monthLabel(p)} · monthly`;
+    const low = isZip && isLowConfidence(sel.key)
+      ? `<div class="warn"><b>Low confidence:</b> only ${fmt(latest(reg, "homes_sold"), "int")} sales in this window (fewer than ${LOW_CONFIDENCE_SALES}). Medians can swing a lot.</div>` : "";
+    let rows = "";
+    for (const [f, m] of Object.entries(STATS)) {
+      const label = isZip && f === "homes_sold" ? "Homes sold (3 months)" : m.label;
+      rows += `<tr class="${f === state.metric ? "sel" : ""}"><td>${label}</td><td class="v">${fmt(valueAt(reg, f, i), m.fmt)}</td><td class="c">${changeHtml(f, valueAt(reg, f, i), yearAgo(reg, f))}</td></tr>`;
+    }
+    const chartMetric = state.chartMetric || state.metric;
+    const options = Object.entries(STATS).map(([f, m]) => `<option value="${f}" ${f === chartMetric ? "selected" : ""}>${m.label}</option>`).join("");
+    panel.innerHTML = `
+      <button class="close" aria-label="Close">×</button>
+      <div class="kicker">${esc(kicker)}</div>
+      <h2>${esc(title)}</h2>
+      <div class="period">${period}</div>
+      ${low}
+      <table class="stats"><tbody>${rows}</tbody></table>
+      <p class="small">Change column compares with the same period one year earlier.</p>
+      <div class="chart-head"><h4>3-year trend</h4><select id="chartMetric" aria-label="Trend metric">${options}</select></div>
+      <div class="chart-wrap"><canvas id="trend"></canvas></div>
+      <h4>Price bands</h4>
+      ${priceBandsHtml(sel.kind, sel.key)}
+      <p class="small" style="margin-top:16px"><button class="linkbtn" id="zoomTo">Zoom to this area</button> · Source: Redfin${state.homes.length ? ", RentCast" : ""}</p>`;
+    drawChart(reg, chartMetric, isZip);
+    $("chartMetric").onchange = (e) => { state.chartMetric = e.target.value; drawChart(reg, e.target.value, isZip); };
+    $("zoomTo").onclick = () => { const l = layersByKey[sel.kind][sel.key]; if (l) map.fitBounds(l.getBounds(), { padding: [30, 30] }); };
+  }
+  panel.querySelector(".close").onclick = () => { state.selected = null; restyle(); renderPanel(); };
+  panel.classList.add("open");
+}
+
+function drawChart(reg, field, isZip) {
+  if (chart) { chart.destroy(); chart = null; }
+  const m = STATS[field];
+  chart = new Chart($("trend"), {
+    type: "line",
+    data: {
+      labels: reg.periods.map((p) => { const [y, mo] = p.split("-").map(Number); return `${MONTHS[mo - 1]} '${String(y).slice(2)}`; }),
+      datasets: [{ label: m.label, data: reg[field], borderColor: "#1f6f9f", backgroundColor: "rgba(31,111,159,.10)", fill: true, tension: .3, pointRadius: 0, pointHoverRadius: 4, borderWidth: 2, spanGaps: true }],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { title: (it) => isZip ? rollingLabel(reg.periods[it[0].dataIndex]) : monthLabel(reg.periods[it[0].dataIndex]), label: (it) => `${m.label}: ${fmt(it.raw, m.fmt)}` } },
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { maxTicksLimit: 7, maxRotation: 0, color: "#5d6878", font: { size: 11 } } },
+        y: { grid: { color: "#eef1f4" }, border: { display: false }, ticks: { maxTicksLimit: 5, color: "#5d6878", font: { size: 11 }, callback: (v) => fmt(v, m.fmt, true) } },
+      },
+    },
+  });
+}
+
+function select(kind, key) {
+  state.selected = { kind, key };
+  state.chartMetric = null;
+  restyle();
+  renderPanel();
+}
+
+// ---------------------------------------------------------------- homes
+function readFilters() {
+  const num = (id) => { const v = $(id).value; return v === "" ? null : Number(v); };
+  return { pMin: num("fPriceMin"), pMax: num("fPriceMax"), dMin: $("fDateMin").value || null, dMax: $("fDateMax").value || null,
+           beds: num("fBeds"), sMin: num("fSqftMin"), sMax: num("fSqftMax") };
+}
+function filteredHomes() {
+  const f = readFilters();
+  return state.homes.filter((h) => {
+    if (f.pMin != null && !(h.price >= f.pMin)) return false;
+    if (f.pMax != null && !(h.price <= f.pMax)) return false;
+    const d = h.removed || h.listed;
+    if (f.dMin && !(d && d >= f.dMin)) return false;
+    if (f.dMax && !(d && d <= f.dMax)) return false;
+    if (f.beds != null && !(h.beds >= f.beds)) return false;
+    if (f.sMin != null && !(h.sqft >= f.sMin)) return false;
+    if (f.sMax != null && !(h.sqft <= f.sMax)) return false;
+    return true;
+  });
+}
+function popupHtml(h) {
+  const baths = h.baths != null ? (+h.baths).toString() : "—";
+  return `<div class="popup">
+    <h5>${esc(h.address || "Address unavailable")}</h5>
+    <div class="plabel">Last list price</div>
+    <div class="price">${fmt(h.price, "money")}</div>
+    <table>
+      <tr><td>Square feet</td><td>${h.sqft ? h.sqft.toLocaleString() : "—"}</td></tr>
+      <tr><td>Price / sqft</td><td>${fmt(h.ppsf, "money")}</td></tr>
+      <tr><td>Beds / baths</td><td>${h.beds ?? "—"} bd / ${baths} ba</td></tr>
+      <tr><td>Days on market</td><td>${h.dom ?? "—"}</td></tr>
+      <tr><td>Listed</td><td>${fmtDate(h.listed)}</td></tr>
+      <tr><td>Removed</td><td>${fmtDate(h.removed)}</td></tr>
+      ${h.year_built ? `<tr><td>Year built</td><td>${h.year_built}</td></tr>` : ""}
+      ${h.type ? `<tr><td>Type</td><td>${esc(h.type)}</td></tr>` : ""}
+    </table>
+    <div class="small" style="margin-top:6px">Off-market listing from RentCast. Shows the last list price, not a confirmed sale price.</div>
+  </div>`;
+}
+const dotIcon = L.divIcon({ className: "", html: '<div class="home-dot"></div>', iconSize: [12, 12], iconAnchor: [6, 6], popupAnchor: [0, -6] });
+function refreshHomes() {
+  const list = filteredHomes();
+  clusterLayer.clearLayers();
+  clusterLayer.addLayers(list.map((h) => L.marker([h.lat, h.lon], { icon: dotIcon, title: h.address || "" }).bindPopup(() => popupHtml(h), { maxWidth: 280 })));
+  $("homeCount").textContent = list.length.toLocaleString();
+  $("filterResult").textContent = state.homes.length ? `${list.length.toLocaleString()} of ${state.homes.length.toLocaleString()} homes` : "";
+  $("noHomes").hidden = state.homes.length > 0;
+  if (state.selected) renderPanel();
+  updateLayersForZoom();
+}
+
+// ---------------------------------------------------------------- metric switcher
+function setMetric(m) {
+  state.metric = m;
+  document.querySelectorAll("#metricButtons button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.m === m)));
+  $("metricSelect").value = m;
+  computeBreaks(); restyle(); renderLegend();
+  if (state.selected) { state.chartMetric = null; renderPanel(); }
+}
+function buildMetricControls() {
+  $("metricButtons").innerHTML = MAP_METRICS.map((m) => `<button data-m="${m}" aria-pressed="false">${STATS[m].short}</button>`).join("");
+  $("metricSelect").innerHTML = MAP_METRICS.map((m) => `<option value="${m}">${STATS[m].short}</option>`).join("");
+  document.querySelectorAll("#metricButtons button").forEach((b) => (b.onclick = () => setMetric(b.dataset.m)));
+  $("metricSelect").onchange = (e) => setMetric(e.target.value);
+}
+
+// ---------------------------------------------------------------- start up
+async function init() {
+  map = L.map("map", { zoomControl: true, preferCanvas: false }).setView(GWINNETT_CENTER, window.innerWidth < 760 ? 9 : 10);
+  L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+    maxZoom: 19, subdomains: "abcd",
+    attribution: 'Market data: <a href="https://www.redfin.com/news/data-center/" target="_blank" rel="noopener">Redfin</a> · Homes: <a href="https://www.rentcast.io/" target="_blank" rel="noopener">RentCast</a> · Boundaries: U.S. Census · Map: &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>',
+  }).addTo(map);
+  map.attributionControl.setPrefix(false);
+
+  const [meta, counties, zips, cStats, zStats, homes] = await Promise.all([
+    getJSON("data/meta.json", {}), getJSON("data/counties.geojson", null), getJSON("data/zips.geojson", null),
+    getJSON("data/county_stats.json", { regions: {} }), getJSON("data/zip_stats.json", { regions: {} }), getJSON("data/homes.json", { homes: [] }),
+  ]);
+  if (!counties || !zips) { $("updated").textContent = "Could not load map data."; return; }
+  Object.assign(state, { meta, counties, zips, countyStats: cStats.regions || {}, zipStats: zStats.regions || {}, homes: (homes.homes || []).filter((h) => h.lat != null && h.lon != null) });
+  const lastPeriod = (o) => Object.values(o).map((r) => r.periods[latestIndex(r)]).filter(Boolean).sort().pop();
+  state.countyPeriod = lastPeriod(state.countyStats); state.zipPeriod = lastPeriod(state.zipStats);
+  $("updated").textContent = (meta.last_updated ? `Data last updated: ${fmtDate(meta.last_updated)}` : "Data last updated: unknown")
+    + (state.countyPeriod ? ` · Market data through ${monthLabel(state.countyPeriod)}` : "");
+
+  buildMetricControls();
+  buildLayers();
+  setMetric(state.metric);
+  map.on("zoomend", updateLayersForZoom);
+  map.on("click", () => { $("filters").classList.remove("open"); });
+  refreshHomes();
+
+  // Filters
+  const toggleFilters = (open) => { $("filters").classList.toggle("open", open); $("filterBtn").setAttribute("aria-expanded", String(open)); };
+  $("filterBtn").onclick = () => toggleFilters(!$("filters").classList.contains("open"));
+  $("fDone").onclick = () => toggleFilters(false);
+  $("fReset").onclick = () => { ["fPriceMin", "fPriceMax", "fDateMin", "fDateMax", "fBeds", "fSqftMin", "fSqftMax"].forEach((id) => ($(id).value = "")); refreshHomes(); };
+  let t; ["fPriceMin", "fPriceMax", "fDateMin", "fDateMax", "fBeds", "fSqftMin", "fSqftMax"].forEach((id) => $(id).addEventListener("input", () => { clearTimeout(t); t = setTimeout(refreshHomes, 250); }));
+  L.DomEvent.disableClickPropagation($("filters"));
+  L.DomEvent.disableScrollPropagation($("panel"));
+}
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+{
+ "counts": {
+  "homes": 0,
+  "zip_boundaries": 115,
+  "counties": 8,
+  "zips": 113
+ },
+ "rentcast": {
+  "enabled": false,
+  "requests_last_run": 0,
+  "homes_added_last_run": 0,
+  "max_requests_per_run": 40,
+  "max_requests_per_month": 45
+ },
+ "sources": [
+  "Redfin Data Center",
+  "RentCast",
+  "U.S. Census TIGER/Line",
+  "OpenStreetMap"
+ ],
+ "last_updated": "2026-12-03",
+ "redfin_latest_month": "2026-10"
+}
