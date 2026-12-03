@@ -110,9 +110,7 @@
   .leaflet-tooltip.region-label::before { display: none; }
   .leaflet-tooltip.zip-label { font-size: 11px; font-weight: 600; }
   #map:not(.show-county-labels) .county-label { display: none; }
-  #map:not(.show-zip-labels) .zip-label:not(.focus-zip-label) { display: none; }
-  .leaflet-tooltip.region-label.label-hidden { display: none; }
-  #legend .section { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+  #map:not(.show-zip-labels) .zip-label { display: none; }
   .home-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
   .cluster { display: flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; font-weight: 700; font-size: 12px; background: rgba(31,111,159,.88); border: 3px solid rgba(255,255,255,.85); box-shadow: 0 1px 5px rgba(0,0,0,.3); }
   .leaflet-popup-content { margin: 12px 14px; font-size: 13px; line-height: 1.45; min-width: 210px; }
@@ -134,7 +132,7 @@
     .metric-select { display: block; flex: 1; }
     #panel { top: auto; height: 62%; width: 100%; border-radius: 16px 16px 0 0; transform: translateY(105%); box-shadow: 0 -4px 18px rgba(20,30,45,.16); }
     #panel.open { transform: none; }
-    #legend { bottom: 44px; left: 8px; min-width: 0; max-width: 170px; padding: 8px 10px; font-size: 11px; max-height: 42vh; overflow-y: auto; }
+    #legend { bottom: 44px; left: 8px; min-width: 0; max-width: 170px; padding: 8px 10px; font-size: 11px; }
     #legend .note { display: none; }
     #hover { display: none !important; }
     #zoomhint { top: auto; bottom: 44px; left: auto; right: 8px; transform: none; font-size: 11px; white-space: normal; max-width: 150px; }
@@ -230,9 +228,8 @@ const state = {
   meta: {}, counties: null, zips: null, countyStats: {}, zipStats: {}, homes: [],
   selected: null,   // { kind: 'county'|'zip', key }
   chartMetric: null,
-  focusCounty: null, // county whose ZIPs are shown after clicking it
 };
-let map, countyLayer, countyOutline, zipLayer, focusZipLayer, clusterLayer, chart;
+let map, countyLayer, countyOutline, zipLayer, clusterLayer, chart;
 const countyLabels = [], layersByKey = { county: {}, zip: {} };
 
 // ---------------------------------------------------------------- helpers
@@ -307,7 +304,6 @@ function computeBreaks() {
 
 // ---------------------------------------------------------------- map layers
 function countyStyle(f) {
-  if (state.focusCounty === f.properties.name) return { color: "#0d2f4a", weight: 3, fill: false };
   const sel = state.selected?.kind === "county" && state.selected.key === f.properties.name;
   return { color: sel ? "#0d2f4a" : "#ffffff", weight: sel ? 3 : 1.5, fillColor: colorFor(latest(state.countyStats[f.properties.name], state.metric), breaks.county), fillOpacity: .82 };
 }
@@ -352,66 +348,32 @@ function buildLayers() {
     },
   });
 }
-function restyle() { countyLayer.setStyle(countyStyle); zipLayer.setStyle(zipStyle); if (focusZipLayer) focusZipLayer.setStyle(zipStyle); }
-
-// Show (or clear) the ZIPs of one county while zoomed out.
-function setFocusCounty(name) {
-  if (focusZipLayer) { map.removeLayer(focusZipLayer); focusZipLayer = null; }
-  state.focusCounty = name || null;
-  if (name) {
-    focusZipLayer = L.geoJSON({ type: "FeatureCollection", features: state.zips.features.filter((f) => f.properties.county === name) }, {
-      style: zipStyle,
-      onEachFeature: (f, layer) => {
-        bindRegionEvents(layer, "zip", f.properties.zip);
-        layer.bindTooltip(f.properties.zip, { permanent: true, direction: "center", className: "region-label zip-label focus-zip-label", interactive: false });
-      },
-    });
-  }
-  restyle();
-  updateLayersForZoom();
-}
-// Zoom to a county or ZIP, leaving room for the side panel.
-function fitToRegion(kind, key) {
-  const l = layersByKey[kind][key]; if (!l) return;
-  if (window.innerWidth > 760) { map.fitBounds(l.getBounds(), { paddingTopLeft: [30, 30], paddingBottomRight: [430, 30] }); return; }
-  // Phone: the panel covers the bottom ~62%, so center the area in the strip above it,
-  // zoomed in enough (level 10+) that the ZIP numbers are readable.
-  const sheet = Math.round(map.getSize().y * 0.62);
-  const z = Math.max(map.getBoundsZoom(l.getBounds(), false, L.point(20, sheet + 20)), 10);
-  map.setView(l.getBounds().getCenter(), z, { animate: false });
-  map.panBy([0, Math.round(sheet / 2)], { animate: false });
-}
+function restyle() { countyLayer.setStyle(countyStyle); zipLayer.setStyle(zipStyle); }
 
 function updateLayersForZoom() {
   const z = map.getZoom(), el = map.getContainer();
   const showZips = z >= ZIP_ZOOM, showHomes = z >= HOME_ZOOM;
   if (showZips) { map.removeLayer(countyLayer); zipLayer.addTo(map); countyOutline.addTo(map); }
   else { map.removeLayer(zipLayer); map.removeLayer(countyOutline); countyLayer.addTo(map); }
-  if (focusZipLayer) {
-    if (showZips) map.removeLayer(focusZipLayer); else { focusZipLayer.addTo(map); focusZipLayer.bringToFront(); }
-  }
-  for (const [name, layer] of Object.entries(layersByKey.county)) {
-    layer.getTooltip()?.getElement()?.classList.toggle("label-hidden", name === state.focusCounty);
-  }
-  for (const layer of Object.values(layersByKey.zip)) {  // label the clicked county's ZIPs at any zoom
-    layer.getTooltip()?.getElement()?.classList.toggle("focus-zip-label", !!state.focusCounty && layer.feature.properties.county === state.focusCounty);
-  }
   if (showHomes) clusterLayer.addTo(map); else map.removeLayer(clusterLayer);
   el.classList.toggle("show-county-labels", !showZips);
   el.classList.toggle("show-zip-labels", z >= 12);
   const hint = $("zoomhint");
-  if (!showZips && state.focusCounty) hint.textContent = `Showing ZIP codes in ${state.focusCounty} County · zoom in to see all ZIPs`;
-  else if (!showZips) hint.textContent = "Zoom in to see ZIP codes";
+  if (!showZips) hint.textContent = "Zoom in to see ZIP codes";
   else if (!showHomes) hint.textContent = "Zoom in more to see individual homes";
   else hint.textContent = state.homes.length ? `${filteredHomes().length.toLocaleString()} homes match your filters` : "No home-level data yet (needs RentCast)";
   renderLegend();
 }
 
 // ---------------------------------------------------------------- legend & hover
-function legendScale(level, title) {
-  const m = STATS[state.metric], b = breaks[level], unit = m.fmt;
+function renderLegend() {
+  const level = map.getZoom() >= ZIP_ZOOM ? "zip" : "county", m = STATS[state.metric], b = breaks[level];
+  const unit = m.fmt;
+  let title = m.label + (level === "zip" ? " · ZIP" : " · County");
+  if (level === "zip" && state.metric === "homes_sold") title = "Homes sold (3 mo.) · ZIP";
   let rows = "";
-  for (let i = 0; i < b.length + 1; i++) {
+  const n = b.length + 1;
+  for (let i = 0; i < n; i++) {
     const lo = i === 0 ? null : b[i - 1], hi = i < b.length ? b[i] : null;
     const color = colorFor(lo == null ? -Infinity : lo, b);
     const text = lo == null ? `under ${fmt(hi, unit, true)}` : hi == null ? `${fmt(lo, unit, true)} +` : `${fmt(lo, unit, true)} – ${fmt(hi, unit, true)}`;
@@ -419,20 +381,10 @@ function legendScale(level, title) {
   }
   rows += `<div class="row"><span class="sw" style="background:${NO_DATA}"></span>No data</div>`;
   if (level === "zip") rows += `<div class="row"><span class="sw dashed"></span>Low confidence (&lt;${LOW_CONFIDENCE_SALES} sales)</div>`;
-  return `<h3>${esc(title)}</h3>${rows}`;
-}
-function renderLegend() {
-  const zoomedIn = map.getZoom() >= ZIP_ZOOM, m = STATS[state.metric];
-  const zipTitle = (state.metric === "homes_sold" ? "Homes sold (3 mo.)" : m.label) + " · ZIP";
-  const zipNote = `ZIP figures are rolling 3-month windows (${state.zipPeriod ? rollingLabel(state.zipPeriod) : ""}).`;
-  const countyNote = `County figures are monthly (${state.countyPeriod ? monthLabel(state.countyPeriod) : ""}).`;
-  let html;
-  if (zoomedIn) html = legendScale("zip", zipTitle) + `<div class="note">${zipNote} Click any area for details.</div>`;
-  else if (state.focusCounty) html = legendScale("county", `${m.label} · County`)
-    + `<div class="section">${legendScale("zip", `${zipTitle}s in ${state.focusCounty}`)}</div>`
-    + `<div class="note">${countyNote} ${zipNote} Click any area for details.</div>`;
-  else html = legendScale("county", `${m.label} · County`) + `<div class="note">${countyNote} Click any area for details.</div>`;
-  $("legend").innerHTML = html;
+  const note = level === "zip"
+    ? `ZIP figures are rolling 3-month windows (${state.zipPeriod ? rollingLabel(state.zipPeriod) : ""}).`
+    : `County figures are monthly (${state.countyPeriod ? monthLabel(state.countyPeriod) : ""}).`;
+  $("legend").innerHTML = `<h3>${esc(title)}</h3>${rows}<div class="note">${note} Click any area for details.</div>`;
 }
 function showHover(kind, key) {
   if (window.matchMedia("(hover: none)").matches) return;
@@ -520,9 +472,9 @@ function renderPanel() {
       $("metricDesc").innerHTML = `<b>What this measures:</b> ${esc(metricDesc(e.target.value, isZip))}`;
       drawChart(reg, e.target.value, isZip);
     };
-    $("zoomTo").onclick = () => fitToRegion(sel.kind, sel.key);
+    $("zoomTo").onclick = () => { const l = layersByKey[sel.kind][sel.key]; if (l) map.fitBounds(l.getBounds(), { padding: [30, 30] }); };
   }
-  panel.querySelector(".close").onclick = () => { state.selected = null; setFocusCounty(null); renderPanel(); };
+  panel.querySelector(".close").onclick = () => { state.selected = null; restyle(); renderPanel(); };
   panel.classList.add("open");
 }
 
@@ -553,8 +505,7 @@ function drawChart(reg, field, isZip) {
 function select(kind, key) {
   state.selected = { kind, key };
   state.chartMetric = null;
-  if (kind === "county") { setFocusCounty(key); fitToRegion("county", key); }
-  else restyle();
+  restyle();
   renderPanel();
 }
 
