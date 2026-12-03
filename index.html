@@ -183,7 +183,7 @@ const GWINNETT_CENTER = [33.96, -84.02];
 const ZIP_ZOOM = 11;      // ZIP shapes from this zoom level
 const HOME_ZOOM = 13;     // home pins from this zoom level
 const LOW_CONFIDENCE_SALES = 10;
-const COLORS = ["#dcedf3", "#a6d0e0", "#67acc9", "#2e7fae", "#17507f"];
+const COLORS = ["#ffe08a", "#feb24c", "#fd8d3c", "#e8452c", "#a50f15"];  // yellow (low) to deep red (high)
 const NO_DATA = "#d5d9df";
 const PRICE_BANDS = [
   { label: "Under $300K", min: 0, max: 300000 },
@@ -310,8 +310,8 @@ function countyStyle(f) {
 function zipStyle(f) {
   const z = f.properties.zip, sel = state.selected?.kind === "zip" && state.selected.key === z, low = isLowConfidence(z);
   return {
-    color: sel ? "#0d2f4a" : (low ? "#555" : "#ffffff"), weight: sel ? 3 : (low ? 1.2 : 1),
-    dashArray: low && !sel ? "4 3" : null,
+    color: sel ? "#111111" : "#3a3a3a", weight: sel ? 4 : 1.6, opacity: sel ? 1 : .85,
+    dashArray: low && !sel ? "5 4" : null,
     fillColor: colorFor(latest(state.zipStats[z], state.metric), breaks.zip), fillOpacity: low ? .5 : .78,
   };
 }
@@ -331,7 +331,7 @@ function buildLayers() {
       layer.bindTooltip(esc(name), { permanent: true, direction: "center", className: "region-label county-label", interactive: false });
     },
   });
-  countyOutline = L.geoJSON(state.counties, { interactive: false, style: { color: "#0d2f4a", weight: 2, opacity: .55, fill: false } });
+  countyOutline = L.geoJSON(state.counties, { interactive: false, style: { color: "#111111", weight: 3.5, opacity: .9, fill: false } });
   zipLayer = L.geoJSON(state.zips, {
     style: zipStyle,
     onEachFeature: (f, layer) => {
