@@ -120,6 +120,8 @@
   .popup td { padding: 3px 0; border-top: 1px solid var(--line); }
   .popup td:last-child { text-align: right; font-weight: 600; }
   .leaflet-control-attribution { font-size: 10.5px; }
+  /* Light gray basemap so the county/ZIP colors stand out (tiles only). */
+  .basemap-tiles { filter: grayscale(100%) brightness(1.08) contrast(.85) opacity(.7); }
 
   /* ---------- Phones ---------- */
   @media (max-width: 760px) {
@@ -557,9 +559,9 @@ function buildMetricControls() {
 // ---------------------------------------------------------------- start up
 async function init() {
   map = L.map("map", { zoomControl: true, preferCanvas: false }).setView(GWINNETT_CENTER, window.innerWidth < 760 ? 9 : 10);
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
-    maxZoom: 19, subdomains: "abcd",
-    attribution: 'Market data: <a href="https://www.redfin.com/news/data-center/" target="_blank" rel="noopener">Redfin</a> · Homes: <a href="https://www.rentcast.io/" target="_blank" rel="noopener">RentCast</a> · Boundaries: U.S. Census · Map: &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>',
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, className: "basemap-tiles",
+    attribution: 'Market data: <a href="https://www.redfin.com/news/data-center/" target="_blank" rel="noopener">Redfin</a> · Homes: <a href="https://www.rentcast.io/" target="_blank" rel="noopener">RentCast</a> · Boundaries: U.S. Census · Map: &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
   }).addTo(map);
   map.attributionControl.setPrefix(false);
 
