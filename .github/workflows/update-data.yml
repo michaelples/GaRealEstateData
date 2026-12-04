@@ -53,6 +53,8 @@ jobs:
           # RentCast budget. Change these numbers to match your plan.
           MAX_REQUESTS_PER_RUN: "40"
           MAX_REQUESTS_PER_MONTH: "45"
+          # Counties RentCast covers ("Gwinnett", "Gwinnett,Forsyth", or "all").
+          RENTCAST_COUNTIES: "Gwinnett"
         run: python scripts/update_data.py
 
       - name: Save data if anything changed

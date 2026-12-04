@@ -74,11 +74,13 @@ data/                            ← the data files the map reads
      big county and ZIP files line by line. The ZIP file is about 2 GB,
      so it's never loaded all at once. It keeps only our counties and ZIPs
      for the last 3 years, and also pulls the matching "price drops" files.
-   - **RentCast (optional):** if your API key is set, it asks RentCast for
-     inactive (sold/off-market) listings, one ZIP at a time, starting with
-     Gwinnett. New homes are added to `homes.json` and duplicates are
-     skipped, so a sales history builds up over time. It picks up next week
-     where it stopped this week.
+   - **RentCast (optional, Gwinnett only for now):** if your API key is set, it
+     first takes a snapshot of homes **currently for sale** in each Gwinnett
+     ZIP (`active_homes.json`, replaced each time, refreshed once a ZIP's
+     snapshot is a week old). Then it uses the rest of the budget to collect
+     **sold/off-market** listings ZIP by ZIP. New ones are added to `homes.json`
+     and duplicates are skipped, so a sales history builds up over time. It
+     picks up next week where it stopped this week.
    - Writes `meta.json` with the date and counts.
 2. Saves (commits) the data files, **only if something actually changed**.
 3. Republishes the website on GitHub Pages.
@@ -95,9 +97,16 @@ RentCast plans have a monthly request limit. Two settings in
   month. RentCast's free plan includes 50 requests a month, so 45 leaves a
   little room for you to try things on their website.
 
-**If you have a paid plan**, raise `MAX_REQUESTS_PER_MONTH` to just under your
-plan's limit. Each request returns up to 500 homes for one ZIP. The area has
-115 ZIPs, so 40 requests a week covers every ZIP about once a month.
+- `RENTCAST_COUNTIES: "Gwinnett"`: which counties RentCast covers. Use a
+  comma-separated list (`"Gwinnett,Forsyth"`) or `"all"`.
+
+Each request returns up to 500 homes for one ZIP. Gwinnett has 16 ZIPs, so one
+"for sale" snapshot takes about 16–20 requests. On the free plan, that means
+the first Monday of the month refreshes every Gwinnett ZIP's snapshot and
+collects sold homes with what's left. Later Mondays that month mostly skip
+RentCast once the 45 are used. **If you have a paid plan**, raise
+`MAX_REQUESTS_PER_MONTH` to just under your plan's limit to refresh weekly, or
+to cover more counties.
 
 Each run's log says exactly how many requests it used. To see it, open the
 **Actions** tab, click a run, then click "Download and process data". The

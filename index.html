@@ -112,6 +112,8 @@
   .chart-head h4 { margin: 0; }
   .metric-desc { margin: 0 0 10px; }
   .chart-head select { font: inherit; font-size: 12px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); max-width: 190px; }
+  #panel h5 { margin: 14px 0 6px; font-size: 14px; }
+  .verdict { background: var(--soft); border-radius: 8px; padding: 8px 10px; font-size: 13px; margin: 0 0 8px; line-height: 1.45; }
   table.bands { width: 100%; border-collapse: collapse; font-size: 13px; }
   table.bands th { text-align: right; font-weight: 600; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .03em; padding: 6px 0; border-bottom: 1px solid var(--line); }
   table.bands th:first-child, table.bands td:first-child { text-align: left; }
@@ -439,9 +441,65 @@ function homesInRegion(kind, key) {
   return filteredHomes().filter((h) => (kind === "county" ? h.county === key : h.zip === key));
 }
 
+function median(arr) {
+  const v = arr.filter((x) => x != null).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const m = Math.floor(v.length / 2);
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
+// "On the market now": homes currently for sale (RentCast snapshot) by price band,
+// compared with homes that went off the market in the last 6 months.
+function onMarketHtml(kind, key) {
+  const snap = state.active || {};
+  const regionZips = kind === "zip" ? [key] : state.zips.features.filter((f) => f.properties.county === key).map((f) => f.properties.zip);
+  const covered = regionZips.filter((z) => snap[z]);
+  if (!covered.length) {
+    if (!Object.keys(snap).length) return `<p class="small">Homes currently for sale come from RentCast. They will appear here after the next weekly update runs with your API key.</p>`;
+    const scope = state.meta?.rentcast?.counties || "Gwinnett";
+    return `<p class="small">Homes for sale are collected for ${esc(scope)} County only for now, to fit the RentCast plan's monthly request limit.</p>`;
+  }
+  const seen = new Set(), listings = [];
+  for (const z of covered) for (const h of snap[z].homes) if (h.price != null && !seen.has(h.id)) { seen.add(h.id); listings.push(h); }
+  const dates = covered.map((z) => snap[z].fetched).sort();
+  const since = new Date(Date.now() - 182 * 864e5).toISOString().slice(0, 10);
+  const recent = state.homes.filter((h) => (kind === "county" ? h.county === key : h.zip === key) && h.price != null && (h.removed || "") >= since);
+  if (!listings.length) return `<p class="small">RentCast showed no homes for sale here as of ${fmtDate(dates[dates.length - 1])}.</p>`;
+  let rows = "";
+  for (const b of PRICE_BANDS) {
+    const hs = listings.filter((h) => h.price >= b.min && h.price < b.max);
+    const sold = recent.filter((h) => h.price >= b.min && h.price < b.max);
+    const doms = hs.map((h) => h.dom).filter((x) => x != null);
+    const avgDom = doms.length ? Math.round(doms.reduce((a, c) => a + c, 0) / doms.length) : null;
+    const share = (hs.length / listings.length) * 100;
+    const soldShare = recent.length ? (sold.length / recent.length) * 100 : null;
+    rows += `<tr><td>${b.label}</td><td>${hs.length}</td><td>${share.toFixed(0)}%</td><td>${soldShare == null ? "—" : soldShare.toFixed(0) + "%"}</td><td>${avgDom == null ? "—" : avgDom + " d"}</td></tr>`;
+  }
+  const mFor = median(listings.map((h) => h.price)), mSold = median(recent.map((h) => h.price));
+  let verdict = `Median asking price of homes for sale: <b>${fmt(mFor, "money")}</b>.`;
+  if (mSold && recent.length >= 10) {
+    const d = (mFor - mSold) / mSold * 100;
+    const lean = d > 5 ? "lean <b>more expensive</b> than" : d < -5 ? "lean <b>cheaper</b> than" : "are <b>priced about the same as</b>";
+    verdict = `Homes for sale ${lean} recent sales: median asking price <b>${fmt(mFor, "money")}</b> vs. <b>${fmt(mSold, "money")}</b> for homes that went off the market in the last 6 months (${d >= 0 ? "+" : ""}${d.toFixed(0)}%).`;
+  }
+  const asOf = dates[0] === dates[dates.length - 1] ? fmtDate(dates[0]) : `${fmtDate(dates[0])}–${fmtDate(dates[dates.length - 1])}`;
+  const partial = kind === "county" && covered.length < regionZips.length ? ` Covers ${covered.length} of ${regionZips.length} ZIPs so far.` : "";
+  return `<div class="verdict">${verdict}</div>
+    <table class="bands"><thead><tr><th>Asking price</th><th>For sale</th><th>Share for sale</th><th>Share of recent sales</th><th>Avg days listed</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="small">${listings.length.toLocaleString()} homes for sale (RentCast, as of ${asOf}).${partial} "Share of recent sales" uses ${recent.length.toLocaleString()} homes that went off the market (sold or delisted) in the last 6 months. If a band's share for sale is much bigger than its share of sales, those homes are piling up.</p>`;
+}
+function inRentCastScope(kind, key) {
+  const scope = (state.meta?.rentcast?.counties || "Gwinnett").toLowerCase().split(",").map((x) => x.trim());
+  if (scope.includes("all")) return true;
+  const county = kind === "county" ? key : state.zips.features.find((f) => f.properties.zip === key)?.properties.county;
+  return scope.includes((county || "").toLowerCase());
+}
 function priceBandsHtml(kind, key) {
+  return `<h5>On the market now</h5>${onMarketHtml(kind, key)}<h5>Sold / off market</h5>${soldBandsHtml(kind, key)}`;
+}
+function soldBandsHtml(kind, key) {
   const homes = homesInRegion(kind, key);
   if (!state.homes.length) return `<p class="small">Price bands are built from individual home records, which come from RentCast. They will fill in automatically once the RentCast API key is added and the weekly update has run.</p>`;
+  if (!homes.length && !inRentCastScope(kind, key)) return `<p class="small">Sold / off-market homes are collected for ${esc(state.meta?.rentcast?.counties || "Gwinnett")} County only for now, to fit the RentCast plan's monthly request limit.</p>`;
   if (!homes.length) return `<p class="small">No RentCast homes in this area match your current filters yet. The home history grows a little every week.</p>`;
   let rows = "";
   for (const b of PRICE_BANDS) {
@@ -651,12 +709,13 @@ async function init() {
   }).addTo(map);
   map.attributionControl.setPrefix(false);
 
-  const [meta, counties, zips, cStats, zStats, homes] = await Promise.all([
+  const [meta, counties, zips, cStats, zStats, homes, activeDoc] = await Promise.all([
     getJSON("data/meta.json", {}), getJSON("data/counties.geojson", null), getJSON("data/zips.geojson", null),
     getJSON("data/county_stats.json", { regions: {} }), getJSON("data/zip_stats.json", { regions: {} }), getJSON("data/homes.json", { homes: [] }),
+    getJSON("data/active_homes.json", { zips: {} }),
   ]);
   if (!counties || !zips) { $("updated").textContent = "Could not load map data."; return; }
-  Object.assign(state, { meta, counties, zips, countyStats: cStats.regions || {}, zipStats: zStats.regions || {}, homes: (homes.homes || []).filter((h) => h.lat != null && h.lon != null) });
+  Object.assign(state, { meta, counties, zips, countyStats: cStats.regions || {}, zipStats: zStats.regions || {}, homes: (homes.homes || []).filter((h) => h.lat != null && h.lon != null), active: activeDoc.zips || {} });
   const lastPeriod = (o) => Object.values(o).map((r) => r.periods[latestIndex(r)]).filter(Boolean).sort().pop();
   state.countyPeriod = lastPeriod(state.countyStats); state.zipPeriod = lastPeriod(state.zipStats);
   $("updated").textContent = (meta.last_updated ? `Data last updated: ${fmtDate(meta.last_updated)}` : "Data last updated: unknown")

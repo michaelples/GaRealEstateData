@@ -12,8 +12,10 @@ What it does, in order:
                    last 3 years, and saves data/county_stats.json and
                    data/zip_stats.json.
   3. RentCast    - optional. If the RENTCAST_API_KEY environment variable is
-                   set, pulls inactive (sold / off-market) sale listings ZIP
-                   by ZIP and appends new ones to data/homes.json.
+                   set: takes a snapshot of homes currently for sale
+                   (data/active_homes.json) and collects sold / off-market
+                   listings ZIP by ZIP (appended to data/homes.json). Covers
+                   the counties in RENTCAST_COUNTIES (default: Gwinnett).
   4. Meta        - writes data/meta.json (last-updated date, record counts).
 
 Run it with:   python scripts/update_data.py
@@ -58,6 +60,11 @@ MAX_REQUESTS_PER_RUN = int(os.environ.get("MAX_REQUESTS_PER_RUN") or 40)
 # Safety net: total requests allowed per calendar month across all runs.
 # The RentCast free plan includes 50/month, so the default stays under it.
 MAX_REQUESTS_PER_MONTH = int(os.environ.get("MAX_REQUESTS_PER_MONTH") or 45)
+# Which counties RentCast covers: comma-separated names, or "all".
+# Kept to Gwinnett by default so the free plan's 50 requests/month go further.
+RENTCAST_COUNTIES = os.environ.get("RENTCAST_COUNTIES") or "Gwinnett"
+# How often (days) to refresh a ZIP's snapshot of homes currently for sale.
+ACTIVE_REFRESH_DAYS = int(os.environ.get("ACTIVE_REFRESH_DAYS") or 7)
 
 TIGER_COUNTY_URL = "https://www2.census.gov/geo/tiger/TIGER2024/COUNTY/tl_2024_us_county.zip"
 TIGER_ZCTA_URL = "https://www2.census.gov/geo/tiger/TIGER2024/ZCTA520/tl_2024_us_zcta520.zip"
@@ -419,91 +426,160 @@ def to_home(listing, zip_county):
     }
 
 
+def rentcast_zips(zip_county):
+    """The ZIPs RentCast should cover, from RENTCAST_COUNTIES (default: Gwinnett)."""
+    wanted = [c.strip().lower() for c in RENTCAST_COUNTIES.split(",") if c.strip()]
+    if "all" in wanted:
+        chosen = list(zip_county)
+    else:
+        chosen = [z for z, c in zip_county.items() if c.lower() in wanted]
+    return sorted(chosen, key=lambda z: (zip_county[z] != "Gwinnett", z))
+
+
+class RentCastStop(Exception):
+    """Raised when we must stop calling RentCast for this run."""
+
+
+def rentcast_get(key, zip_code, status, offset):
+    """One request. Returns a list of listings, or raises RentCastStop."""
+    params = {"zipCode": zip_code, "status": status, "limit": RENTCAST_PAGE_SIZE, "offset": offset}
+    try:
+        r = requests.get(RENTCAST_URL, params=params,
+                         headers={"X-Api-Key": key, "Accept": "application/json"}, timeout=60)
+    except requests.RequestException as e:
+        raise RentCastStop(f"network error: {e}")
+    if r.status_code in (401, 403):
+        raise RentCastStop(f"RentCast refused the request (HTTP {r.status_code}): {r.text[:200]}")
+    if r.status_code == 429:
+        raise RentCastStop("RentCast rate limit / plan limit reached (HTTP 429)")
+    if r.status_code != 200:
+        log(f"  ZIP {zip_code} ({status}): HTTP {r.status_code} {r.text[:200]}")
+        return []
+    data = r.json()
+    return data if isinstance(data, list) else []
+
+
 def update_rentcast(zip_county):
-    """Returns (homes_changed, total_homes, added, requests_used)."""
+    """
+    Two jobs, sharing one request budget:
+      1. "On the market now": a fresh snapshot of homes currently for sale
+         (status Active) per ZIP, replaced each time, refreshed once a ZIP's
+         snapshot is ACTIVE_REFRESH_DAYS old. Saved to data/active_homes.json.
+      2. Sold/off-market history (status Inactive), appended to
+         data/homes.json without duplicates.
+    Returns a dict of counts for meta.json.
+    """
     homes_path = DATA / "homes.json"
+    active_path = DATA / "active_homes.json"
     state_path = DATA / "rentcast_state.json"
-    homes_doc = read_json(homes_path, {"homes": []})
-    homes = homes_doc.get("homes", [])
+    homes = read_json(homes_path, {"homes": []}).get("homes", [])
+    active = read_json(active_path, {"zips": {}}).get("zips", {})
+    result = {"changed": False, "homes": len(homes), "added": 0, "used": 0,
+              "active_homes": sum(len(v["homes"]) for v in active.values()), "active_zips_refreshed": 0}
+
     key = os.environ.get("RENTCAST_API_KEY", "").strip()
     if not key:
         log("RentCast: no RENTCAST_API_KEY set, skipping (map will use Redfin data only)")
         if not homes_path.exists():
             write_json_if_changed(homes_path, {"homes": []}, compact=True)
-        return False, len(homes), 0, 0
+        if not active_path.exists():
+            write_json_if_changed(active_path, {"zips": {}}, compact=True)
+        return result
+
+    zips = rentcast_zips(zip_county)
+    if not zips:
+        log(f"RentCast: RENTCAST_COUNTIES={RENTCAST_COUNTIES!r} matches no ZIPs; skipping")
+        return result
 
     state = read_json(state_path, {})
-    month = dt.date.today().strftime("%Y-%m")
+    today = dt.date.today()
+    month = today.strftime("%Y-%m")
     if state.get("month") != month:
         state["month"], state["requests_this_month"] = month, 0
     month_left = max(0, MAX_REQUESTS_PER_MONTH - state.get("requests_this_month", 0))
     budget = min(MAX_REQUESTS_PER_RUN, month_left)
-    log(f"RentCast: budget this run = {budget} requests "
+    log(f"RentCast: covering {len(zips)} ZIPs ({RENTCAST_COUNTIES}); budget this run = {budget} requests "
         f"(per-run cap {MAX_REQUESTS_PER_RUN}, {month_left} left this month of {MAX_REQUESTS_PER_MONTH})")
 
-    # Gwinnett ZIPs first, then the rest; we work through them in a loop
-    # across runs, remembering where we left off.
-    order = sorted(zip_county, key=lambda z: (zip_county[z] != "Gwinnett", z))
-    idx = state.get("zip_index", 0) % len(order)
-    offset = state.get("offset", 0)
-
-    seen = {h["id"] for h in homes}
-    added = used = 0
+    used = 0
     stop_reason = "budget used up"
-    zips_done = 0
-    while used < budget and zips_done < len(order):
-        z = order[idx]
-        params = {"zipCode": z, "status": "Inactive", "limit": RENTCAST_PAGE_SIZE, "offset": offset}
-        try:
-            r = requests.get(RENTCAST_URL, params=params,
-                             headers={"X-Api-Key": key, "Accept": "application/json"}, timeout=60)
-        except requests.RequestException as e:
-            stop_reason = f"network error: {e}"
-            break
-        used += 1
-        if r.status_code in (401, 403):
-            stop_reason = f"RentCast rejected the API key (HTTP {r.status_code})"
-            break
-        if r.status_code == 429:
-            stop_reason = "RentCast rate limit / plan limit reached (HTTP 429)"
-            break
-        if r.status_code != 200:
-            log(f"  ZIP {z}: HTTP {r.status_code} {r.text[:200]}")
-            results = []
-        else:
-            results = r.json() if isinstance(r.json(), list) else []
-        new_here = 0
-        for listing in results:
-            h = to_home(listing, zip_county)
-            if h and h["id"] not in seen:
-                seen.add(h["id"])
-                homes.append(h)
-                new_here += 1
-        added += new_here
-        log(f"  ZIP {z} (offset {offset}): {len(results)} listings, {new_here} new")
-        if len(results) == RENTCAST_PAGE_SIZE:
-            offset += RENTCAST_PAGE_SIZE  # more pages for this ZIP; continue there
-        else:
-            offset = 0
-            idx = (idx + 1) % len(order)
-            zips_done += 1
-    else:
-        if zips_done >= len(order):
-            stop_reason = "went through every ZIP"
+    active_changed = False
+    try:
+        # ---- 1. On the market now (oldest snapshot first) ----
+        cutoff = (today - dt.timedelta(days=ACTIVE_REFRESH_DAYS)).isoformat()
+        due = sorted((z for z in zips if active.get(z, {}).get("fetched", "") <= cutoff),
+                     key=lambda z: active.get(z, {}).get("fetched", ""))
+        for z in due:
+            if used >= budget:
+                break
+            snapshot, offset = [], 0
+            while True:
+                if used >= budget:
+                    snapshot = None  # ran out mid-ZIP: keep the old snapshot
+                    break
+                page = rentcast_get(key, z, "Active", offset)
+                used += 1
+                snapshot.extend(h for h in (to_home(l, zip_county) for l in page) if h)
+                if len(page) < RENTCAST_PAGE_SIZE:
+                    break
+                offset += RENTCAST_PAGE_SIZE
+            if snapshot is None:
+                break
+            active[z] = {"fetched": today.isoformat(), "homes": snapshot}
+            active_changed = True
+            result["active_zips_refreshed"] += 1
+            log(f"  ZIP {z}: {len(snapshot)} homes on the market now")
 
-    state["zip_index"], state["offset"] = idx, offset
+        # ---- 2. Sold / off-market history, continuing where we left off ----
+        seen = {h["id"] for h in homes}
+        nxt = state.get("next_zip")
+        idx = zips.index(nxt) if nxt in zips else 0
+        offset = state.get("offset", 0) if nxt in zips else 0
+        zips_done = 0
+        while used < budget and zips_done < len(zips):
+            z = zips[idx]
+            page = rentcast_get(key, z, "Inactive", offset)
+            used += 1
+            new_here = 0
+            for listing in page:
+                h = to_home(listing, zip_county)
+                if h and h["id"] not in seen:
+                    seen.add(h["id"])
+                    homes.append(h)
+                    new_here += 1
+            result["added"] += new_here
+            log(f"  ZIP {z} (sold/off-market, offset {offset}): {len(page)} listings, {new_here} new")
+            if len(page) == RENTCAST_PAGE_SIZE:
+                offset += RENTCAST_PAGE_SIZE  # more pages for this ZIP; continue there
+            else:
+                offset, idx, zips_done = 0, (idx + 1) % len(zips), zips_done + 1
+        if zips_done >= len(zips):
+            stop_reason = "went through every ZIP"
+        state["next_zip"], state["offset"] = zips[idx], offset
+    except RentCastStop as e:
+        used += 1  # count the refused request too, to be safe
+        stop_reason = str(e)
+
+    state.pop("zip_index", None)
     state["requests_this_month"] = state.get("requests_this_month", 0) + used
     runs = state.get("runs", [])
-    runs.append({"date": dt.date.today().isoformat(), "requests": used, "added": added})
+    runs.append({"date": today.isoformat(), "requests": used, "added": result["added"],
+                 "active_zips_refreshed": result["active_zips_refreshed"]})
     state["runs"] = runs[-60:]
     log(f"RentCast: used {used} request(s) this run, {state['requests_this_month']} this month; "
-        f"{added} new homes; stopped because: {stop_reason}")
+        f"{result['active_zips_refreshed']} ZIP snapshot(s) of homes for sale; {result['added']} new sold/off-market homes; "
+        f"stopped because: {stop_reason}")
 
+    # Keep only snapshots for ZIPs we still cover.
+    active = {z: v for z, v in active.items() if z in zips}
     homes.sort(key=lambda h: (h.get("removed") or "", h["id"]))
     changed = write_json_if_changed(homes_path, {"homes": homes}, compact=True)
+    changed |= write_json_if_changed(active_path, {"zips": dict(sorted(active.items()))}, compact=True)
     if used:
         write_json_if_changed(state_path, state)
-    return changed, len(homes), added, used
+    result.update(changed=changed or bool(used), homes=len(homes), used=used,
+                  active_homes=sum(len(v["homes"]) for v in active.values()))
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -530,13 +606,15 @@ def main():
         meta["redfin_latest_month"] = latest
         meta.setdefault("counts", {}).update({"counties": n_counties, "zips": n_zips})
 
-    c, n_homes, added, used = update_rentcast(zip_county)
-    changed |= c
-    meta.setdefault("counts", {})["homes"] = n_homes
+    rc = update_rentcast(zip_county)
+    changed |= rc["changed"]
+    meta.setdefault("counts", {}).update({"homes": rc["homes"], "active_homes": rc["active_homes"]})
     meta["rentcast"] = {
         "enabled": bool(os.environ.get("RENTCAST_API_KEY", "").strip()),
-        "requests_last_run": used,
-        "homes_added_last_run": added,
+        "counties": RENTCAST_COUNTIES,
+        "requests_last_run": rc["used"],
+        "homes_added_last_run": rc["added"],
+        "active_zips_refreshed_last_run": rc["active_zips_refreshed"],
         "max_requests_per_run": MAX_REQUESTS_PER_RUN,
         "max_requests_per_month": MAX_REQUESTS_PER_MONTH,
     }
