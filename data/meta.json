@@ -3,12 +3,15 @@
   "homes": 0,
   "zip_boundaries": 115,
   "counties": 8,
-  "zips": 113
+  "zips": 113,
+  "active_homes": 0
  },
  "rentcast": {
-  "enabled": false,
-  "requests_last_run": 0,
+  "enabled": true,
+  "counties": "Gwinnett",
+  "requests_last_run": 1,
   "homes_added_last_run": 0,
+  "active_zips_refreshed_last_run": 0,
   "max_requests_per_run": 40,
   "max_requests_per_month": 45
  },
@@ -18,6 +21,6 @@
   "U.S. Census TIGER/Line",
   "OpenStreetMap"
  ],
- "last_updated": "2026-12-03",
+ "last_updated": "2026-12-04",
  "redfin_latest_month": "2026-10"
 }
