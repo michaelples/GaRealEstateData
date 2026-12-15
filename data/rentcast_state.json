@@ -1,6 +1,6 @@
 {
  "month": "2026-12",
- "requests_this_month": 2,
+ "requests_this_month": 3,
  "runs": [
   {
    "date": "2026-12-04",
@@ -10,6 +10,12 @@
   },
   {
    "date": "2026-12-08",
+   "requests": 1,
+   "added": 0,
+   "active_zips_refreshed": 0
+  },
+  {
+   "date": "2026-12-15",
    "requests": 1,
    "added": 0,
    "active_zips_refreshed": 0
